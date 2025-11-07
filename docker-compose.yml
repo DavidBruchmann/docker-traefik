@@ -1,0 +1,99 @@
+services:
+  traefik:
+    image: traefik:v2.10
+    container_name: traefik
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --api.insecure=true # For local development, enable Traefik dashboard
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+    ports:
+      - "80:80"
+      - "8080:8080"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+#      - ./traefik/traefik.yml:/traefik.yml:ro
+    networks:
+      - web
+    # Labels for Traefik routing (optional if you use the manual ports below for dev)
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.web.rule=Host(`test.localhost`)" # Replace with your domain
+      - "traefik.http.routers.web.entrypoints=web"
+      - "traefik.http.routers.websecure.rule=Host(`test.localhost`)"
+      - "traefik.http.routers.websecure.entrypoints=websecure"
+      - "traefik.http.routers.websecure.tls=true"
+      - "traefik.http.services.web.loadbalancer.server.port=80" # Apache listens on 80 inside container
+#      - "traefik.http.services.websecure.loadbalancer.server.port=443" # Apache listens on 80 inside container
+
+  apache:
+    build:
+      context: ./apache
+      dockerfile: Dockerfile
+    container_name: apache_container
+    restart: unless-stopped
+    volumes:
+      # Mount public_html to both apache and php-fpm containers
+      - ./public_html/:/var/www/html/
+    networks:
+      - web
+    labels:
+      # Enable Traefik for this service
+      - "traefik.enable=true"
+
+      # Define the router and the rule (e.g., Host and PathPrefix)
+      - "traefik.http.routers.my-apache-router.rule=Host(`test.localhost`) && PathPrefix(`/public_html`)"
+      - "traefik.http.routers.my-apache-router.entrypoints=web"
+
+      # Apply the StripPrefix middleware to remove the /my-path before sending to Apache
+      - "traefik.http.routers.web.middlewares=my-stripprefix"
+#      - "traefik.http.routers.websecure.middlewares=my-stripprefix"
+
+      # Define the middleware
+      - "traefik.http.middlewares.my-stripprefix.stripprefix.prefixes=/public_html"
+
+      # Define the service port (default for httpd is 80)
+      - "traefik.http.services.web.loadbalancer.server.port=80"
+#      - "traefik.http.services.websecure.loadbalancer.server.port=443"
+
+    # ... (traefik labels can stay or be removed if you handle ports with traefik)
+
+  php-fpm:
+    build:
+      context: ./php
+      dockerfile: Dockerfile
+    container_name: php_fpm_container
+    restart: unless-stopped
+    volumes:
+      # Mount public_html to both containers, essential for FPM to access files
+      - ./public_html/:/var/www/html/
+    networks:
+      - web
+    expose:
+      - "9000" # Expose port 9000 for Apache to connect
+
+  mariadb:
+    image: mariadb:10.6
+    container_name: mariadb_container
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: db
+      MARIADB_DATABASE: db
+      MARIADB_USER: db
+      MARIADB_PASSWORD: db
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+
+volumes:
+  db_data:
